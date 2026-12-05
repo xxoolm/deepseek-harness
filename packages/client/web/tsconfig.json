@@ -9,6 +9,9 @@
   ],
   "references": [
     {
+      "path": "../store"
+    },
+    {
       "path": "../../../vendor/cordis"
     },
     {
@@ -17,26 +20,12 @@
     {
       "path": "../modules"
     },
+    { "path": "../../util/package-manifest" },
     {
-      "path": "../ui-slots"
+      "path": "../ui-renderer"
     },
     {
-      "path": "../ui-attachment"
-    },
-    {
-      "path": "../ui-primitives"
-    },
-    {
-      "path": "../schema-form"
-    },
-    {
-      "path": "../web-react"
-    },
-    {
-      "path": "../runtime"
-    },
-    {
-      "path": "../../runtime-diagnostics/invariants"
+      "path": "../../host/webserver"
     }
   ],
   "exclude": [

@@ -1,122 +1,126 @@
-/**
- * Subagent reference plugin, browser half: registers the '@' source —
- * candidates filtered from the session list snapshot's running children
- * (zero RPC; the list rides the plugin's root-context sessions service, the
- * scoped session comes from the per-call projection), pick inserts the
- * literal `@label ` text (plain-text-reference decision, see
- * .agents/notes/implemented/architecture/2026-07-25-web-input-machine-and-slash-pipeline.md:
- * the draft carries plain text, chip
- * visuals are derived by scanning against the source lexicon, and the
- * prompt ships the same literal). Consumption semantics stay with future
- * business work. No adjudication hooks: subagent
- * references never enter command adjudication.
- */
-import type {
-  ClientContext, SessionId, SubagentAddress,
-} from '@deepseek-ai/dsh-client-runtime/client'
+/** Web subagent catalog, navigation, and addressed-session composer owner. */
+import type { Context as ClientContext } from '@deepseek-ai/cordis'
+import type { SubagentAddress } from '@deepseek-ai/dsh-subagent/client'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ComposerChainProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { ClientSessionContext, InputTriggerServiceContract, InputTriggerSource } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
-import { SubagentCatalogAction, type SubagentCatalogInjected } from './SubagentCatalogAction.tsx'
+import { SubagentHeaderLineage } from './SubagentHeaderLineage.tsx'
+import type { SubagentCatalogInjected } from './SubagentCatalog.tsx'
+import { SubagentsProgress, SubagentsRunningIndicator, SubagentsSection } from './SubagentsSection.tsx'
+import { createSubagentsSectionStore } from './subagents-store.ts'
 import {
   SubagentReadOnlyComposer, type SubagentReadOnlyMatch,
 } from './SubagentReadOnlyComposer.tsx'
+import { registerSidebarChat, subagentChatAddress } from './sidebar-chat/index.tsx'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
-import { en, NS, zh, type SubagentKey } from './locales.ts'
+import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
+import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
+import type {} from '@deepseek-ai/dsh-client-ui-session/client'
+import type {} from '@deepseek-ai/dsh-client-ui-session-panel/client'
+import type {} from '@deepseek-ai/dsh-client-ui-session-status/client'
+import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
+import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
+import { en, ja, es, fr, de, ru, pt, NS, zh, type SubagentKey } from './locales.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** Subagent catalog and read-only composer copy. */
     'subagent': SubagentKey
   }
 }
 
-export type {
-  SubagentCatalogActionProps, SubagentCatalogInjected,
-} from './SubagentCatalogAction.tsx'
+export type { SubagentCatalogInjected } from './SubagentCatalog.tsx'
+export type { SubagentHeaderLineageProps } from './SubagentHeaderLineage.tsx'
+export type { SubagentsProgressProps, SubagentsRunningIndicatorProps, SubagentsSectionProps } from './SubagentsSection.tsx'
 export type {
   SubagentReadOnlyComposerProps, SubagentReadOnlyMatch,
 } from './SubagentReadOnlyComposer.tsx'
 
-/** Required services for references, conversation slots, and session navigation. */
-export const inject = ['inputTriggers', 'sessions', 'slots', 'locale']
+/**
+ * Required services for subagent presentation and navigation. `uiSession.sessionStatus` provides the
+ * `useSessionStatus` hook the lineage header and the Session panel entries render with, so the plugin unloads and
+ * reloads with it.
+ */
+export const inject = ['sessions', 'uiWorkspace', 'slots', 'locale', 'sidebarRight', 'uiSession.sessionStatus']
 
-/** Claim the composer for one-shot history or an unavailable continuation owner. */
+/** Claim the composer when the child mode does not allow follow-ups. */
 function selectReadOnlySubagent(owner: ComposerChainProps): SubagentReadOnlyMatch | null {
   const subagent = owner.session?.subagent
   if (subagent === undefined || subagent === null) return null
+  if (subagent.address.mode === 'unknown') return { reason: 'unknown' }
   if (subagent.address.mode === 'one-shot') return { reason: 'one-shot' }
-  if (subagent.parentAvailable) return null
-  // A RUNNING parent-offline continuable child keeps the default composer:
-  // its input is disabled there, but the same primary Stop stays available so
-  // the child can be interrupted. Once it stops, this takeover returns.
-  return owner.session?.running === true ? null : { reason: 'parent-unavailable' }
+  return null
 }
 
 /**
- * Client plugin body: register the '@' subagent source over the root session list.
+ * Client plugin body: register the breadcrumb switcher, the Session panel
+ * subagents section, and the read-only composer.
  * @param ctx - client root context.
  */
 export function apply(ctx: ClientContext): void {
-  ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'ui-subagent: dictionaries')
-  const sessions = ctx.sessions
-  // Child labels live on the session list (parentId lineage + displayTitle),
-  // not the conversation snapshot — the list store is the zero-RPC candidate feed.
-  const childLabels = (session: ClientSessionContext, query: string): string[] => {
-    const { byId } = sessions.list.getSnapshot()
-    return Object.values(byId)
-      .filter(child => child.parentId === session.sessionId && child.running && child.displayTitle.includes(query))
-      .map(child => child.displayTitle)
-  }
-  const source: InputTriggerSource = {
-    trigger: '@',
-    name: 'subagent',
-    candidates(session, { query }) {
-      return Promise.resolve(childLabels(session, query).map(name => ({ name })))
-    },
-    lexicon(session) {
-      // The list snapshot is always warm — the full running-children roster.
-      return childLabels(session, '')
-    },
-    subscribeLexicon(_session, listener) {
-      // The roll derives from the list snapshot, so its change feed IS the list's.
-      return sessions.list.subscribe(listener)
-    },
-    onPick({ candidate }) {
-      // Plain-text reference: the literal lands in the draft
-      // and ships to the model verbatim (trailing space closes the token).
-      return { text: `@${candidate.name} ` }
-    },
-    codec: {
-      clipboardText: ref => `@${ref}`,
-      // TODO: serialize returns the raw label until the '@' consumption
-      // feature defines a model representation.
-      serialize: ref => Promise.resolve(`@${ref}`),
-    },
-  }
-  const inputTriggers = ctx.get('inputTriggers') as InputTriggerServiceContract
-  ctx.effect(() => inputTriggers.registerSource(source), 'ui-subagent: @ source')
-
+  ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-subagent: dictionaries')
+  const t = ctx.locale.bind(NS)
+  ctx.inject(['resources', 'sidebarRightTabs'], (scope) => {
+    registerSidebarChat(scope, ctx.locale.bind(NS))
+  })
   const catalogActions = (_parentSessionId: SessionId): SubagentCatalogInjected => ({
     openChild(address: SubagentAddress) {
-      sessions.openSubagent(address)
+      ctx.uiWorkspace.openSession(address)
     },
-    refresh(parentSessionId: SessionId) {
-      void sessions.refreshSubagents(parentSessionId)
+    openChildAside(address: SubagentAddress) {
+      ctx.sidebarRight.openResource(subagentChatAddress(address), {
+        kind: 'subagentchat',
+        preferNewPane: true,
+      })
     },
-    setCatalogOpen(parentSessionId: SessionId, open: boolean) {
-      sessions.setSubagentCatalogOpen(parentSessionId, open)
+    async prepareCatalog(parentSessionId: SessionId) {
+      await ctx.sessions.refreshProjections(parentSessionId)
+      const parent = ctx.sessions.list.getSnapshot().projectionsBySession[parentSessionId]
+      if (parent?.state !== 'ready') return
+      for (const entry of parent.values.subagentCatalog ?? []) {
+        if (entry.mode === 'external') continue
+        const state = ctx.sessions.list.getSnapshot()
+        if (state.byId[entry.id]?.formatStatus === 'migration-required'
+          || state.projectionsBySession[entry.id]?.state === 'migration-required'
+          || state.projectionsBySession[entry.id]?.state === 'error') continue
+        await ctx.sessions.refreshProjections(entry.id)
+      }
+    },
+    refreshProjection(parentSessionId: SessionId) {
+      void ctx.sessions.refreshProjections(parentSessionId)
     },
   })
   ctx.slots.inject(
-    'conversation.session.header.actions',
+    'conversation.session.header.lineage',
     () => ctx.slots.register({
-      name: 'conversation.session.header.actions',
-      id: 'subagent-catalog',
-      order: 10,
+      name: 'conversation.session.header.lineage',
       locale: NS,
       inject: catalogActions,
-    }, SubagentCatalogAction),
+    }, SubagentHeaderLineage),
   )
+  ctx.slots.inject('conversation.session.panel.section', function* () {
+    yield ctx.slots.register({
+      name: 'conversation.session.panel.section',
+      id: 'subagents',
+      // After change requests (100), before shared tasks (250).
+      order: 200,
+      label: () => t('section.title'),
+      locale: NS,
+      store: createSubagentsSectionStore(),
+      inject: catalogActions,
+    }, SubagentsSection)
+    yield ctx.slots.register({
+      name: 'conversation.session.panel.section.actions',
+      key: 'subagents',
+      locale: NS,
+    }, SubagentsProgress)
+  })
+  ctx.slots.inject('conversation.session.panel.indicator', () => ctx.slots.register({
+    name: 'conversation.session.panel.indicator',
+    id: 'subagents.running',
+    // Below an attention mark, which paints above running dots.
+    order: 10,
+    locale: NS,
+  }, SubagentsRunningIndicator))
   ctx.slots.inject(
     'conversation.composer',
     () => ctx.slots.register({

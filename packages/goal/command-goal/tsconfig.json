@@ -9,6 +9,9 @@
   ],
   "references": [
     {
+      "path": "../../util/brand"
+    },
+    {
       "path": "../../../vendor/cosmokit"
     },
     {
@@ -18,10 +21,10 @@
       "path": "../../interaction/commands"
     },
     {
-      "path": "../goal"
+      "path": "../../llm/llm"
     },
     {
-      "path": "../../runtime-diagnostics/invariants"
+      "path": "../goal"
     }
   ]
 }
